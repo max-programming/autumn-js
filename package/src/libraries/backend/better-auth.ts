@@ -51,7 +51,13 @@ const handleReq = async ({
   session,
 }: {
   ctx: EndpointContext<any, any, AuthContext>;
-  options?: { url?: string; secretKey?: string };
+  options?: {
+    url?: string;
+    secretKey?: string;
+    useOrg?: boolean;
+    useUser?: boolean;
+    betterAuthInstance?: any;
+  };
   method: string;
   session?: any;
 }) => {
@@ -96,13 +102,53 @@ const handleReq = async ({
     if (!finalSession) {
       return;
     }
-    return {
-      customerId: finalSession.user.id,
-      customerData: {
-        email: finalSession.user.email,
-        name: finalSession.user.name,
-      },
-    };
+
+    // If useOrg is enabled, try to get organization data first
+    if (options?.useOrg && options?.betterAuthInstance) {
+      try {
+        // Extract headers from the request
+        const headers = new Headers();
+        if (ctx.request) {
+          const req = ctx.request as Request;
+          // Copy relevant auth headers
+          const authCookies = req.headers.get("cookie");
+          if (authCookies) {
+            headers.set("cookie", authCookies);
+          }
+        }
+
+        // Get organization data using Better Auth API
+        const org = await options.betterAuthInstance.api.getFullOrganization({
+          headers: Object.fromEntries(headers.entries()),
+        });
+
+        if (org) {
+          return {
+            customerId: org.id,
+            customerData: {
+              name: org.name,
+              email: finalSession.user.email,
+            },
+          };
+        }
+      } catch (error) {
+        console.warn("Failed to get organization data:", error);
+        // Fall through to user identification if organization fails
+      }
+    }
+
+    // Default to user identification (or if useUser is explicitly enabled)
+    if (options?.useUser !== false) {
+      return {
+        customerId: finalSession.user.id,
+        customerData: {
+          email: finalSession.user.email,
+          name: finalSession.user.name,
+        },
+      };
+    }
+
+    return;
   };
 
   const result = await handler({
@@ -124,7 +170,13 @@ const handleReq = async ({
   return ctx.json(result.body, { status: result.statusCode });
 };
 
-export const autumn = (options?: { url?: string; secretKey?: string }) => {
+export const autumn = (options?: {
+  url?: string;
+  secretKey?: string;
+  useOrg?: boolean;
+  useUser?: boolean;
+  betterAuthInstance?: any;
+}) => {
   return {
     id: "autumn",
     endpoints: {
@@ -141,7 +193,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
             isAction: false,
           },
         },
-        async (ctx) => {
+        async ctx => {
           const session = await getSessionFromCtx(ctx as any);
 
           return await handleReq({ ctx, options, method: "POST", session });
@@ -153,7 +205,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           method: "GET",
           use: [],
         },
-        async (ctx) => {
+        async ctx => {
           const session = await getSessionFromCtx(ctx);
           return await handleReq({ ctx, options, method: "GET", session });
         }
@@ -167,7 +219,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => handleReq({ ctx, options, method: "POST" })
+        async ctx => handleReq({ ctx, options, method: "POST" })
       ),
       attach: createAuthEndpoint(
         "/autumn/attach",
@@ -178,7 +230,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => handleReq({ ctx, options, method: "POST" })
+        async ctx => handleReq({ ctx, options, method: "POST" })
       ),
 
       check: createAuthEndpoint(
@@ -190,7 +242,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => handleReq({ ctx, options, method: "POST" })
+        async ctx => handleReq({ ctx, options, method: "POST" })
       ),
       track: createAuthEndpoint(
         "/autumn/track",
@@ -201,7 +253,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => handleReq({ ctx, options, method: "POST" })
+        async ctx => handleReq({ ctx, options, method: "POST" })
       ),
       cancel: createAuthEndpoint(
         "/autumn/cancel",
@@ -212,7 +264,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => {
+        async ctx => {
           return await handleReq({ ctx, options, method: "POST" });
         }
       ),
@@ -225,7 +277,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => {
+        async ctx => {
           return await handleReq({ ctx, options, method: "POST" });
         }
       ),
@@ -238,7 +290,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           }),
           use: [sessionMiddleware],
         },
-        async (ctx) => {
+        async ctx => {
           return await handleReq({ ctx, options, method: "POST" });
         }
       ),
@@ -253,7 +305,7 @@ export const autumn = (options?: { url?: string; secretKey?: string }) => {
           },
           use: [sessionMiddleware],
         },
-        async (ctx) => await handleReq({ ctx, options, method: "POST" })
+        async ctx => await handleReq({ ctx, options, method: "POST" })
       ),
     },
   } satisfies BetterAuthPlugin;
@@ -263,4 +315,4 @@ export const autumnClient = () =>
   ({
     id: "autumn",
     $InferServerPlugin: {} as ReturnType<typeof autumn>,
-  }) satisfies BetterAuthClientPlugin;
+  } satisfies BetterAuthClientPlugin);
